@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Merry Christmas</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Playfair+Display:ital@0;1&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #05070f; }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .greeting {
+    position: fixed; bottom: 40px; left: 0; right: 0; text-align: center;
+    color: #fff; font-size: clamp(34px, 9vw, 64px); letter-spacing: 2px;
+    text-shadow: 0 0 16px rgba(150,220,255,.85), 0 0 34px rgba(200,180,255,.6);
+    pointer-events: none; z-index: 2; font-family: "Great Vibes", cursive;
+  }
+  .greeting-sub {
+    position: fixed; bottom: 16px; left: 0; right: 0; text-align: center;
+    color: rgba(200,230,255,.7); font-size: clamp(11px, 2.6vw, 15px); letter-spacing: 6px;
+    text-transform: uppercase; pointer-events: none; z-index: 2;
+    font-family: "Playfair Display", serif;
+  }
+  .tip {
+    position: fixed; top: 12px; left: 0; right: 0; text-align: center;
+    color: rgba(200,230,255,.35); font-size: 11px; letter-spacing: 2px;
+    pointer-events: none; z-index: 2;
+  }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div class="greeting">Merry Christmas</div>
+<div class="greeting-sub">Season's Greetings</div>
+<div class="tip">拖动旋转 · 滚轮缩放 · 点击放脉冲</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+<script>
+(function () {
+  if (typeof THREE === 'undefined') {
+    document.body.innerHTML = '<p style="color:#fff;text-align:center;padding:40px">需要联网加载 Three.js，请检查网络后刷新。</p>';
+    return;
+  }
+
+  var canvas = document.getElementById('scene');
+  var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+
+  var scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0x05070f, 0.016);
+
+  var camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 200);
+  camera.position.set(0, 4.5, 22);
+
+  var controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.06;
+  controls.minDistance = 9;
+  controls.maxDistance = 42;
+  controls.target.set(0, 4, 0);
+  controls.autoRotate = true;
+  controls.autoRotateSpeed = 0.5;
+
+  // 背景球（渐变 + 微弱极光）
+  var bgMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false,
+    uniforms: { uTime: { value: 0 } },
+    vertexShader: 'varying vec3 vDir; void main(){ vDir=normalize(position); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+    fragmentShader: [
+      'varying vec3 vDir; uniform float uTime;',
+      'void main(){',
+      '  float h=vDir.y;',
+      '  vec3 bot=vec3(0.010,0.018,0.050);',
+      '  vec3 mid=vec3(0.030,0.050,0.120);',
+      '  vec3 top=vec3(0.020,0.030,0.080);',
+      '  vec3 col=mix(bot,mid,smoothstep(-0.5,0.0,h));',
+      '  col=mix(col,top,smoothstep(0.0,0.8,h));',
+      '  float band=exp(-pow((h-0.22)*3.0,2.0));',
+      '  col+=vec3(0.05,0.12,0.20)*band*(0.5+0.5*sin(vDir.x*3.0+uTime*0.1));',
+      '  gl_FragColor=vec4(col,1.0);',
+      '}'
+    ].join('\n')
+  });
+  var bg = new THREE.Mesh(new THREE.SphereGeometry(80, 32, 32), bgMat);
+  scene.add(bg);
+
+  // 粒子着色器
+  var particleVert = [
+    'uniform float uTime; uniform float uBuild; uniform float uPulse;',
+    'uniform float uScale; uniform float uTravel;',
+    'attribute vec3 aColor; attribute float aSize; attribute vec4 aSeed; attribute vec3 aScatter;',
+    'varying vec3 vColor; varying float vSeed;',
+    'void main(){',
+    '  vec3 p=position;',
+    '  float h01=clamp(p.y/9.0,0.0,1.0);',
+    '  float breath=sin(uTime*0.6+h01*4.5+aSeed.x*6.2831)*0.03;',
+    '  p.xz*=1.0+breath*(1.0-0.45*h01);',
+    '  float wind=h01*h01;',
+    '  p.x+=sin(uTime*0.7+p.y*0.4)*0.06*wind;',
+    '  p.z+=cos(uTime*0.55+p.y*0.35)*0.05*wind;',
+    '  p.xz*=1.0+uPulse*0.08*smoothstep(0.0,3.5,p.y);',
+    '  float delay=aSeed.z*0.5;',
+    '  float b=smoothstep(delay,delay+0.6,uBuild);',
+    '  b=b*b*(3.0-2.0*b);',
+    '  float orbAng=(1.0-b)*(1.2+aSeed.w*3.2);',
+    '  float oc=cos(orbAng),os=sin(orbAng);',
+    '  vec3 sc=aScatter; sc.xz=mat2(oc,-os,os,oc)*sc.xz;',
+    '  p=mix(sc,p,b);',
+    '  float tw=0.5+0.5*sin(uTime*(0.8+aSeed.y*2.2)+aSeed.x*6.2831);',
+    '  float glow=0.4+0.6*tw;',
+    '  if(uTravel>0.001){',
+    '    float ang=atan(p.z,p.x);',
+    '    float wave=0.5+0.5*sin(uTime*2.0-position.y*2.6+ang*2.0+aSeed.w);',
+    '    glow+=uTravel*pow(wave,5.0)*1.5;',
+    '  }',
+    '  glow+=uPulse*(0.5+1.2*(0.5+0.5*sin(uTime*8.0+aSeed.x*31.0)));',
+    '  vec4 mv=modelViewMatrix*vec4(p,1.0);',
+    '  float size=aSize*uScale/max(-mv.z,0.1);',
+    '  size*=(0.78+0.34*tw)*(1.0+uPulse*0.28);',
+    '  gl_PointSize=clamp(size,1.0,240.0);',
+    '  vec3 col=aColor*glow;',
+    '  col*=1.0+uPulse*0.9;',
+    '  col*=0.3+0.7*b;',
+    '  vColor=col; vSeed=aSeed.w;',
+    '  gl_Position=projectionMatrix*mv;',
+    '}'
+  ].join('\n');
+
+  var particleFrag = [
+    'varying vec3 vColor; varying float vSeed;',
+    'void main(){',
+    '  vec2 uv=gl_PointCoord-0.5;',
+    '  float d=length(uv)*2.0;',
+    '  if(d>1.0) discard;',
+    '  float core=exp(-d*d*6.5);',
+    '  float halo=pow(max(0.0,1.0-d),2.8)*0.46;',
+    '  float sel=step(0.86,fract(vSeed*13.73));',
+    '  vec2 q=abs(uv);',
+    '  float glint=(exp(-q.x*92.0)*exp(-q.y*10.0)+exp(-q.y*92.0)*exp(-q.x*10.0))*0.5*sel;',
+    '  vec3 col=vColor*(core+halo+glint);',
+    '  gl_FragColor=vec4(col,1.0);',
+    '}'
+  ].join('\n');
+
+  function computeScale() {
+    return renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)));
+  }
+  function makeMat(travel) {
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 }, uBuild: { value: 0 }, uPulse: { value: 0 },
+        uScale: { value: computeScale() }, uTravel: { value: travel }
+      },
+      vertexShader: particleVert, fragmentShader: particleFrag,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+    });
+  }
+
+  // 工具
+  function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+  function hexToRgb(hex){var n=parseInt(hex.slice(1),16);return[(n>>16&255)/255,(n>>8&255)/255,(n&255)/255];}
+  function smoothstep(a,b,x){var t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t);}
+  function mix(a,b,f){return[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,a[2]+(b[2]-a[2])*f];}
+
+  var TREE_H = 9, TREE_R = 3.25;
+  function coneRadius(t){
+    var base=TREE_R*Math.pow(Math.max(0,1-t),0.95);
+    var tiers=7, tri=(t*tiers)%1;
+    return base*(1.0-0.085*tri);
+  }
+  function treeScatter(rng){var r=7.5+Math.pow(rng(),0.72)*14.5;var a=rng()*Math.PI*2;return[Math.cos(a)*r,1.5+rng()*10.5,Math.sin(a)*r];}
+  function starScatter(rng){var r=1.5+rng()*6.5;var a=rng()*Math.PI*2;return[Math.cos(a)*r,0.5+rng()*5.5,Math.sin(a)*r];}
+
+  var FOLIAGE_STOPS=[
+    [0.0, hexToRgb('#16307a')],
+    [0.3, hexToRgb('#2a52be')],
+    [0.58, hexToRgb('#4d96ff')],
+    [0.82, hexToRgb('#8ec5ff')],
+    [1.0, hexToRgb('#d8e8ff')]
+  ];
+  function sampleGradient(stops,t){
+    t=Math.max(0,Math.min(1,t));
+    for(var i=0;i<stops.length-1;i++){
+      var t0=stops[i][0],c0=stops[i][1],t1=stops[i+1][0],c1=stops[i+1][1];
+      if(t>=t0&&t<=t1){var f=(t-t0)/(t1-t0);return mix(c0,c1,f);}
+    }
+    return stops[stops.length-1][1];
+  }
+
+  function makePoints(data, mat) {
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(data.pos, 3));
+    geo.setAttribute('aColor', new THREE.Float32BufferAttribute(data.col, 3));
+    geo.setAttribute('aSize', new THREE.Float32BufferAttribute(data.size, 1));
+    geo.setAttribute('aSeed', new THREE.Float32BufferAttribute(data.seed, 4));
+    geo.setAttribute('aScatter', new THREE.Float32BufferAttribute(data.scat, 3));
+    var pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    return pts;
+  }
+
+  var isMobile = Math.min(window.innerWidth, window.innerHeight) < 700;
+  var scale = isMobile ? 0.55 : 1.0;
+
+  // 树冠
+  function buildFoliage() {
+    var rng=mulberry32(0x1a2b3c), pos=[],col=[],size=[],seed=[],scat=[];
+    var strands=6, perStrand=Math.round(3000*scale);
+    for(var s=0;s<strands;s++){
+      var phase=(s*Math.PI*2)/strands+0.35, turns=6.6+(s%3)*0.35;
+      for(var i=0;i<perStrand;i++){
+        var u=(i+rng())/perStrand, t=0.015+0.935*u;
+        var y=0.06+t*(TREE_H-0.12);
+        var theta=phase+t*Math.PI*2*turns;
+        var baseR=coneRadius(t);
+        var ang=theta+(rng()-0.5)*0.11;
+        var rad=baseR*(0.93+0.13*rng());
+        var x=Math.cos(ang)*rad, z=Math.sin(ang)*rad;
+        var c=sampleGradient(FOLIAGE_STOPS,t+(rng()-0.5)*0.08);
+        var taper=1.0-0.9*smoothstep(0.55,0.96,t);
+        pos.push(x,y,z); col.push(c[0]*taper,c[1]*taper,c[2]*taper);
+        size.push(0.05+Math.pow(rng(),1.5)*0.07);
+        seed.push(rng(),rng(),rng(),rng());
+        scat.push.apply(scat,treeScatter(rng));
+      }
+    }
+    var fillN=Math.round(6000*scale);
+    for(var i2=0;i2<fillN;i2++){
+      var t2=1-Math.sqrt(1-rng()), tt=0.004+0.93*t2;
+      var theta2=rng()*Math.PI*2, baseR2=coneRadius(tt);
+      var rad2=baseR2*(0.66+0.35*Math.pow(rng(),0.62));
+      var y2=0.04+tt*(TREE_H-0.06);
+      var x2=Math.cos(theta2)*rad2, z2=Math.sin(theta2)*rad2;
+      var c2=sampleGradient(FOLIAGE_STOPS,tt);
+      var taper2=1.0-0.9*smoothstep(0.55,0.96,tt);
+      var k=0.5+rng()*0.4;
+      pos.push(x2,y2,z2); col.push(c2[0]*taper2*k,c2[1]*taper2*k,c2[2]*taper2*k);
+      size.push(0.04+Math.pow(rng(),1.7)*0.06);
+      seed.push(rng(),rng(),rng(),rng());
+      scat.push.apply(scat,treeScatter(rng));
+    }
+    return {pos:pos,col:col,size:size,seed:seed,scat:scat};
+  }
+
+  // 灯带
+  function buildGarland() {
+    var rng=mulberry32(0x77aa11), pos=[],col=[],size=[],seed=[],scat=[];
+    var strands=3, perStrand=Math.round(1500*scale);
+    var GAR=[hexToRgb('#ffd27a'),hexToRgb('#ffe6a8'),hexToRgb('#a8e6ff'),hexToRgb('#c8b8ff')];
+    for(var s=0;s<strands;s++){
+      var phase=(s*Math.PI*2)/strands+0.82, turns=5.8+s*0.25;
+      for(var i=0;i<perStrand;i++){
+        var u=(i+rng())/perStrand, t=0.025+u*0.93;
+        var theta=phase+t*Math.PI*2*turns;
+        var baseR=coneRadius(t), rad=baseR*1.04+0.085;
+        var y=0.1+t*(TREE_H-0.3)+0.065*Math.sin(theta*2.0);
+        var x=Math.cos(theta)*rad, z=Math.sin(theta)*rad;
+        var c=GAR[Math.floor(rng()*GAR.length)], k=0.86+rng()*0.32;
+        pos.push(x,y,z); col.push(c[0]*k,c[1]*k,c[2]*k);
+        size.push(0.06+rng()*0.04);
+        seed.push(rng(),rng(),rng(),rng());
+        scat.push.apply(scat,treeScatter(rng));
+      }
+    }
+    return {pos:pos,col:col,size:size,seed:seed,scat:scat};
+  }
+
+  // 树顶星
+  function pointInPoly(x,y,poly){var inside=false;for(var i=0,j=poly.length-1;i<poly.length;j=i++){var xi=poly[i][0],yi=poly[i][1],xj=poly[j][0],yj=poly[j][1];if((yi>y)!==(yj>y)&&x<((xj-xi)*(y-yi))/(yj-yi)+xi)inside=!inside;}return inside;}
+  function buildStar() {
+    var rng=mulberry32(0x57a45), pos=[],col=[],size=[],seed=[],scat=[];
+    var poly=[];
+    for(var k=0;k<10;k++){var a=Math.PI/2+(k*Math.PI)/5;var r=k%2===0?1.02:0.44;poly.push([Math.cos(a)*r,Math.sin(a)*r]);}
+    var fillN=Math.round(900*scale), placed=0, guard=0;
+    while(placed<fillN&&guard<fillN*30){guard++;
+      var x=(rng()*2-1)*1.02, y=(rng()*2-1)*1.02;
+      if(!pointInPoly(x,y,poly))continue;
+      var d=Math.min(1,Math.hypot(x,y)/1.02);
+      var c=mix(hexToRgb('#ffecbe'),hexToRgb('#c8b8ff'),smoothstep(0.15,1.0,d));
+      pos.push(x,y,(rng()-0.5)*0.16); col.push(c[0],c[1],c[2]);
+      size.push(0.05+Math.pow(rng(),1.3)*0.05);
+      seed.push(rng(),rng(),0.5+rng()*0.4,rng());
+      scat.push.apply(scat,starScatter(rng));
+      placed++;
+    }
+    var perEdge=Math.round(60*scale);
+    for(var e=0;e<10;e++){
+      var a=poly[e],b=poly[(e+1)%10];
+      var ex=b[0]-a[0],ey=b[1]-a[1],el=Math.hypot(ex,ey)||1;
+      var nx=-ey/el,ny=ex/el;
+      for(var j=0;j<perEdge;j++){
+        var t=(j+rng())/perEdge, off=(rng()-0.5)*0.03;
+        var x=a[0]+ex*t+nx*off, y=a[1]+ey*t+ny*off;
+        pos.push(x,y,(rng()-0.5)*0.08);
+        col.push.apply(col,hexToRgb('#ffe0a0'));
+        size.push(0.05+rng()*0.04);
+        seed.push(rng(),rng(),0.5+rng()*0.4,rng());
+        scat.push.apply(scat,starScatter(rng));
+      }
+    }
+    return {pos:pos,col:col,size:size,seed:seed,scat:scat};
+  }
+
+  // 星环
+  function buildOrbit(seedVal,radius,count,colors) {
+    var rng=mulberry32(seedVal), pos=[],col=[],size=[],sd=[],scat=[];
+    for(var i=0;i<count;i++){
+      var ang=rng()*Math.PI*2, rad=radius+(rng()-0.5)*0.3;
+      var x=Math.cos(ang)*rad, z=Math.sin(ang)*rad, y=(rng()-0.5)*0.07;
+      var c=colors[Math.floor(rng()*colors.length)];
+      pos.push(x,y,z); col.push(c[0],c[1],c[2]);
+      size.push(0.04+rng()*0.04);
+      sd.push(rng(),rng(),rng(),rng());
+      scat.push.apply(scat,treeScatter(rng));
+    }
+    return {pos:pos,col:col,size:size,seed:sd,scat:scat};
+  }
+
+  // 组装
+  var mats = [];
+  var foliageMat = makeMat(0); mats.push(foliageMat);
+  var garlandMat = makeMat(1); mats.push(garlandMat);
+  var starMat = makeMat(0); mats.push(starMat);
+  var ring1Mat = makeMat(0.85); mats.push(ring1Mat);
+  var ring2Mat = makeMat(0.65); mats.push(ring2Mat);
+
+  var treeGroup = new THREE.Group();
+  scene.add(treeGroup);
+
+  treeGroup.add(makePoints(buildFoliage(), foliageMat));
+  treeGroup.add(makePoints(buildGarland(), garlandMat));
+
+  var star = makePoints(buildStar(), starMat);
+  star.position.set(0, 9.5, 0);
+  treeGroup.add(star);
+
+  var ring1 = makePoints(buildOrbit(0x0a11ce, 5.85, Math.round(1500*scale), [hexToRgb('#63d8ff'),hexToRgb('#a9ecff'),hexToRgb('#3fc4ff'),hexToRgb('#ffe2a6')]), ring1Mat);
+  var ring1g = new THREE.Group(); ring1g.position.y = 5.0; ring1g.rotation.set(0.3,0,-0.24); ring1g.add(ring1); treeGroup.add(ring1g);
+
+  var ring2 = makePoints(buildOrbit(0x0b22df, 7.65, Math.round(800*scale), [hexToRgb('#ffd58a'),hexToRgb('#fff0cc'),hexToRgb('#e9b35f'),hexToRgb('#8fe6ff')]), ring2Mat);
+  var ring2g = new THREE.Group(); ring2g.position.y = 4.6; ring2g.rotation.set(-0.38,0,0.31); ring2g.add(ring2); treeGroup.add(ring2g);
+
+  // 远星
+  (function () {
+    var rng=mulberry32(0x99), pos=[], col=[];
+    var n=Math.round(800*scale);
+    for(var i=0;i<n;i++){
+      var r=40+rng()*30, a=rng()*Math.PI*2, b=Math.acos(rng()*2-1);
+      pos.push(r*Math.sin(b)*Math.cos(a), r*Math.cos(b)*0.6+5, r*Math.sin(b)*Math.sin(a));
+      var c=0.5+rng()*0.5; col.push(c*0.8,c*0.9,c);
+    }
+    var geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+    geo.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
+    var mat=new THREE.PointsMaterial({size:0.12,vertexColors:true,transparent:true,opacity:0.9,blending:THREE.AdditiveBlending,depthWrite:false});
+    scene.add(new THREE.Points(geo,mat));
+  })();
+
+  // 雪花
+  var snowPts, snowGeo, snowVel=[];
+  (function () {
+    var rng=mulberry32(0x1234), pos=[], n=Math.round(150*scale);
+    for(var i=0;i<n;i++){
+      pos.push((rng()-0.5)*30, rng()*17, (rng()-0.5)*30);
+      snowVel.push(0.3+rng()*0.8);
+    }
+    snowGeo=new THREE.BufferGeometry();
+    snowGeo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+    var mat=new THREE.PointsMaterial({size:0.08,color:0xbfe0ff,transparent:true,opacity:0.8,blending:THREE.AdditiveBlending,depthWrite:false});
+    snowPts=new THREE.Points(snowGeo,mat);
+    scene.add(snowPts);
+  })();
+
+  // 后期 Bloom
+  var composer = new THREE.EffectComposer(renderer);
+  composer.addPass(new THREE.RenderPass(scene, camera));
+  var bloom = new THREE.UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.7, 0.5, 0.6);
+  composer.addPass(bloom);
+
+  // 交互：点击脉冲
+  var pulse = 0;
+  var downX=0, downY=0, downT=0;
+  renderer.domElement.addEventListener('pointerdown', function (e) { downX=e.clientX; downY=e.clientY; downT=performance.now(); });
+  renderer.domElement.addEventListener('pointerup', function (e) {
+    if (Math.hypot(e.clientX-downX, e.clientY-downY) < 6 && performance.now()-downT < 300) pulse = 1.0;
+  });
+
+  function updateSnow() {
+    var arr = snowGeo.attributes.position.array;
+    for (var i = 0; i < arr.length; i += 3) {
+      arr[i+1] -= snowVel[i/3] * 0.03;
+      arr[i] += Math.sin(arr[i+1] * 0.5 + i) * 0.002;
+      if (arr[i+1] < -1) arr[i+1] = 17;
+    }
+    snowGeo.attributes.position.needsUpdate = true;
+  }
+
+  var clock = new THREE.Clock();
+  function animate() {
+    requestAnimationFrame(animate);
+    var t = clock.getElapsedTime();
+    var build = Math.min(1, t / 2.5);
+    pulse *= 0.94;
+    for (var i = 0; i < mats.length; i++) {
+      mats[i].uniforms.uTime.value = t;
+      mats[i].uniforms.uBuild.value = build;
+      mats[i].uniforms.uPulse.value = pulse;
+    }
+    star.rotation.set(Math.sin(t*0.45)*0.13, Math.sin(t*0.34)*0.55, 0);
+    ring1g.rotation.y = t*0.16;
+    ring2g.rotation.y = -t*0.11;
+    bgMat.uniforms.uTime.value = t;
+    updateSnow();
+    controls.update();
+    composer.render();
+  }
+  animate();
+
+  window.addEventListener('resize', function () {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    composer.setSize(window.innerWidth, window.innerHeight);
+    var s = computeScale();
+    for (var i = 0; i < mats.length; i++) mats[i].uniforms.uScale.value = s;
+  });
+})();
+</script>
+</body>
+</html>
